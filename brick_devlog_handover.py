@@ -201,9 +201,15 @@ def _collect(p):
 # ---------------------------------------------------------------- init
 
 def devlog_init(project_dir, project_name=None):
-    """初始化 DEVLOG.md。已存在非空文件则拒绝（防覆盖他人成果）；
-    0 字节空文件视为未初始化，允许接管（0 字节无成果可丢，且 append 对空文件
-    报 EMPTY 引导 init，init 再拒绝就死锁），返回 (ok, msg)。"""
+    """初始化 DEVLOG.md（v2.2.4 P2: 全流程持 DEVLOG.lock，防并发 init 双写覆盖）。"""
+    d = Path(project_dir)
+    if not d.is_dir():
+        return False, f"REFUSED: 项目目录不存在或不是目录：{d}（先建好项目目录再 init）"
+    with _DevlogLock(project_dir):
+        return _devlog_init_locked(project_dir, project_name)
+
+
+def _devlog_init_locked(project_dir, project_name=None):
     d = Path(project_dir)
     if not d.is_dir():
         return False, f"REFUSED: 项目目录不存在或不是目录：{d}（先建好项目目录再 init）"
@@ -521,7 +527,14 @@ def devlog_append(project_dir, agent, action, files, notes="", next_="", state="
             seq = _next_seq(prev_entries)
             entry = entry.replace("%SEQ%", str(seq))
             # v1.14 吸收 chap 的 hash 链：h = sha1(上一条 h + 本条全文)，锁内算，篡改断链即报
-            entry += f" | h:{_chain_hash(prev_entries[-1].get('h', '') if prev_entries else '', entry)}"
+            # v2.2.4 P2 fix: 链头跳过 hooks 的 h:auto（无签名条目），取最近一个 16-hex 签名条目
+            _chain_head = ""
+            for _pe in reversed(prev_entries):
+                _ph = _pe.get("h") or ""
+                if _ph and _ph != "auto" and re.fullmatch(r"[0-9a-f]{16}", _ph):
+                    _chain_head = _ph
+                    break
+            entry += f" | h:{_chain_hash(_chain_head, entry)}"
             # 一次 write 落盘（含可能需要的补换行）：分两次写会给并发留出"黏行"窗口
             data = entry + "\n"
             if not _ends_with_newline(p):
@@ -654,34 +667,32 @@ def _norm_one(f):
 
 
 def _norm_evidence_paths(evidence_str, project_dir):
-    """v2.0: evidence 路径规范化（产品化 P0-2，v2.0.2 重写）。
-    ①反斜杠→正斜杠 ②项目内绝对路径→项目相对 POSIX 路径
-    ③Git Bash/MSYS 路径污染修复（实测 20261220 arena DEVLOG：
-      "D;/C:\Program Files\Git\D:/real/path" —— 逐段还原为 "D:/real/path"）。
-    只对新写入生效，历史条目不动。"""
+    """v2.2.4: evidence 路径规范化。
+    ①反斜杠→正斜杠 ②项目内绝对路径→项目相对 POSIX ③Git Bash/MSYS 污染修复。
+    P2 修正：污染判定收紧——只有"1-2字符纯盘符段 + 下一段含 Program Files/Git 或盘符路径"
+    才算污染；合法的 "a;b"（两个单字符文件名）不再被误并。"""
     raw = str(evidence_str or "").replace("\\", "/").strip()
     if not raw:
         return ""
 
-    # ---- 字符串级 MSYS 污染修复（必须在按 ; 分割前做，分割会把污染串切碎） ----
     segs = raw.split(";")
-    if any(re.fullmatch(r"[A-Za-z]", sg.strip()) for sg in segs):
-        out_segs, i = [], 0
-        while i < len(segs):
-            sg = segs[i].strip()
-            if re.fullmatch(r"[A-Za-z]", sg) and i + 1 < len(segs):
-                rest = ";".join(segs[i + 1:])
-                # rest 形如 "/C:/Program Files/Git/D:/real/path"：先剥 MSYS 注入挂载前缀
-                m_msys = re.match(r"^/?(C|c|D|d):/Program Files/Git/(.*)$", rest)
-                if m_msys:
-                    rest = m_msys.group(2)
-                out_segs.append(rest.strip())
-                break  # 污染段之后全部是本条路径，消费完毕
-                out_segs.append(sg)
-            else:
-                out_segs.append(sg)
-            i += 1
-        raw = ";".join(out_segs)
+    repaired, i = [], 0
+    while i < len(segs):
+        sg = segs[i].strip()
+        nxt = segs[i + 1].strip() if i + 1 < len(segs) else ""
+        is_drive_junk = bool(re.fullmatch(r"[A-Za-z]", sg))
+        next_looks_msys = bool(re.match(r"^/?(?:[A-Za-z]:/Program Files/Git/|[A-Za-z]:/)", nxt))
+        if is_drive_junk and next_looks_msys:
+            rest = nxt
+            m_msys = re.match(r"^/?(?:[A-Za-z]:)/Program Files/Git/(.*)$", rest)
+            if m_msys:
+                rest = m_msys.group(1)
+            repaired.append(rest)
+            i += 2  # 消费污染段与其后的真实路径
+            continue
+        repaired.append(sg)
+        i += 1
+    raw = ";".join(x for x in repaired if x)
 
     proj = os.path.abspath(str(project_dir or "")).replace("\\", "/").lower().rstrip("/")
     out = []
@@ -689,7 +700,6 @@ def _norm_evidence_paths(evidence_str, project_dir):
         e = ev.strip()
         if not e:
             continue
-        # 项目内绝对路径 → 项目相对 POSIX
         try:
             if os.path.isabs(e):
                 ep = os.path.abspath(e).replace("\\", "/").lower().rstrip("/")
@@ -699,6 +709,7 @@ def _norm_evidence_paths(evidence_str, project_dir):
             pass
         out.append(e)
     return ";".join(out)
+
 
 
 def _live_claims(data):
@@ -1064,7 +1075,8 @@ def devlog_check(project_dir, tail=None, as_json=False, full=False, onboard=Fals
 
     # v1.19②hash 合法性校验（实测手写假 hash e2e3qoder0k1 / 6c3a3soplaw01 非 hex16，_verify_chain 只能笼统报断链）
     bad_hash = [(e.get("seq"), e["h"]) for e in entries
-                if (e.get("h") or "") and not re.fullmatch(r"[0-9a-f]{16}", e["h"])]
+                if (e.get("h") or "") and not re.fullmatch(r"[0-9a-f]{16}", e["h"])
+                and e["h"] != "auto"]  # v2.2.4 P2: hooks 自动条目 h:auto 是设计内，不算伪造
     for s, h in bad_hash[:3]:
         warns.append(f"WARN: 非法 hash #{s} → h:{h}（不是 16 位十六进制，疑似手写伪造；该条不可信，请用 append 重发或 [勘误]）")
 
@@ -1109,10 +1121,13 @@ def devlog_check(project_dir, tail=None, as_json=False, full=False, onboard=Fals
         warns.append(f"WARN: override #{e.get('seq') or '-'} 指向的 #{e['override']} 不存在（引用已漂移）")
 
     # v1.14：hash 链（chap）、签收（OpenMOSS 游标 / LBT-AI lease）、依赖感知可开工清单（task-master/beads）
-    signed, broken = _verify_chain(entries)
+    signed, broken, unsigned = _verify_chain(entries)
     if broken:
         warns.append(f"WARN: hash 链断裂 {len(broken)} 处（{', '.join('#' + str(x) for x in broken[:5])}）："
                      "中间条目被改过或手工插入，只增不改的承诺已失效，请复核原文")
+    if unsigned:
+        warns.append(f"WARN: {len(unsigned)} 条无签名条目处于已签名段之后（{', '.join('#' + str(x) for x in unsigned[:5])}）："
+                     "hash 链对这些条目不可验证，信任边界已降级，请复核来源")
     ready_list, blocked_list = _ready(entries)
     # v1.15：防循环交接检测（吸收 Swarm/AutoGen 的"显式终止条件"，防任务在 agent 间来回晃）
     _seq_ix = {e.get("seq"): e for e in entries if e.get("seq")}
@@ -1188,7 +1203,7 @@ def devlog_check(project_dir, tail=None, as_json=False, full=False, onboard=Fals
                       "dangling": len(dangling_override)},
         "file_conflicts": file_conflicts,
         "dup_seqs": dup_seqs, "bad_hash": bad_hash,
-        "chain": {"signed": signed, "broken": broken},
+        "chain": {"signed": signed, "broken": broken, "unsigned": unsigned},
         "acks": {"acked": acked_n, "total_with_seq": total_seq,
                  "last_acked": last_acked, "latest_seq": (last.get("seq") if last else None)},
         "ready": {"ready": [{"seq": e.get("seq"), "agent": e["agent"], "action": e["action"][:80],
@@ -1258,8 +1273,7 @@ def devlog_check(project_dir, tail=None, as_json=False, full=False, onboard=Fals
     if bad_hash:
         lines.append(f"非法 hash: {len(bad_hash)} 条（{','.join('#' + str(s) for s, _ in bad_hash[:5])}）——非 16 位 hex，疑似手写伪造，链验证对该条无效")
     if signed:
-        lines.append(f"链: {signed} 条已签名" + ("，断链 0 处（只增不改可验证）" if not broken
-                     else f"，⚠ 断链 {len(broken)} 处：{', '.join('#' + str(x) for x in broken[:5])}"))
+        lines.append(f"链: {signed} 条已签名" + ("，断链 0 处（只增不改可验证）" if not broken else f"，⚠ 断链 {len(broken)} 处：{', '.join('#' + str(x) for x in broken[:5])}") + (f"；⚠ {len(unsigned)} 条无签名（已降级为不可验证）" if unsigned else ""))
     lines.append(f"签收: {acked_n}/{total_seq} 条" + (
         f"；末条 #{payload['acks']['latest_seq']} 尚未签收（分发≠送达，接手后请跑：ack --dir {p.parent} --agent <你的名> --seq {payload['acks']['latest_seq']}）"
         if payload["acks"]["latest_seq"] and not payload["acks"]["latest_seq"] == last_acked else ""))
@@ -1596,22 +1610,23 @@ def _chain_hash(prev_h, content):
 
 
 def _verify_chain(entries):
-    """校验 hash 链：返回 (带 h 的条数, 断链条目 seq 列表)。
-    老条目没有 h，用"上一个已知 h"桥接，避免把历史条目当成断链。"""
-    prev, bad, signed = "", [], 0
+    """校验 hash 链：返回 (带 h 的条数, 断链条目 seq 列表, 无签名条目 seq 列表)。
+    v2.2.4: h:auto（hooks 自动条目）是设计内无签名——跳过不计断链也不计入 unsigned。"""
+    prev, bad, signed, unsigned = "", [], 0, []
     for e in entries:
-        h = e.get("h") or ""
+        h = (e.get("h") or "").strip()
+        if h == "auto":
+            continue  # hooks 条目：不参与链，不报错
         if h:
             signed += 1
             body = _H_SUFFIX.sub("", e["raw"])
-            # 首个签名条目的链头是空串，也必须校验——否则"只改第一条"永远抓不到
             if _chain_hash(prev, body) != h:
                 bad.append(e.get("seq"))
             prev = h
         else:
-            prev = prev  # 无 h 的历史条目：不参与计算，但保留链头
-    return signed, bad
-
+            if prev and e.get("raw"):
+                unsigned.append(e.get("seq"))
+    return signed, bad, unsigned
 
 def _ready(entries):
     """依赖感知的"下一个可开工"（吸收 task-master/taskgraph-ai 的 first-unblocked + beads ready-work）：
@@ -1830,17 +1845,21 @@ def main():
     a = ap.parse_args()
     # v1.19 接入使用统计（SSOT：bricks/brick_usage.jsonl，格式兼容 brick_reaper.load_usage_log；
     # 写入失败静默不影响主流程——统计是旁路不是门槛）
+    # v2.2.4 P2 fix: 可关闭（DEVLOG_USAGE_LOG=0）+ 写入前 scrub（邮箱脱敏、路径截断）
     try:
-        import time as _t
-        _ul = Path(os.getenv("BRICKS_DIR", "D:/2016AI/积木库/bricks")) / "brick_usage.jsonl"
-        _ul.parent.mkdir(parents=True, exist_ok=True)
-        _rec = {"brick_id": "brick_devlog_handover", "timestamp": _t.time(),
-                "datetime": _t.strftime("%Y-%m-%d %H:%M:%S"),
-                "caller": os.environ.get("TELEAGENT_AGENT", os.environ.get("USERNAME", "unknown")),
-                "event": a.cmd, "version": "v2.2", "cwd": os.getcwd(),
-                "target": getattr(a, "dir", ""), "agent": getattr(a, "agent", "")}
-        with open(_ul, "a", encoding="utf-8") as _f:
-            _f.write(json.dumps(_rec, ensure_ascii=False) + "\n")
+        if os.getenv("DEVLOG_USAGE_LOG", "1") != "0":
+            _ul = Path(os.getenv("BRICKS_DIR", os.path.expanduser("~/.devlog"))) / "brick_usage.jsonl"
+            _ul.parent.mkdir(parents=True, exist_ok=True)
+            def _safe_usage(v):
+                t = str(v or "").replace(os.sep, "/")[:200]
+                return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "***@***", t)
+            _rec = {"brick_id": "brick_devlog_handover", "timestamp": time.time(),
+                    "datetime": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "caller": os.environ.get("TELEAGENT_AGENT", os.environ.get("USERNAME", "unknown")),
+                    "event": a.cmd, "version": "v2.2.4", "cwd": _safe_usage(os.getcwd()),
+                    "target": _safe_usage(getattr(a, "dir", "")), "agent": _safe_usage(getattr(a, "agent", ""))}
+            with open(_ul, "a", encoding="utf-8") as _f:
+                _f.write(json.dumps(_rec, ensure_ascii=False) + "\n")
     except Exception:
         pass
     if a.cmd == "init":
@@ -1992,7 +2011,7 @@ def main():
             return EXIT_OK if r.get("status") == "CLEAR" else EXIT_FAIL
 
     if a.cmd == "version":
-        info = {"brick": "brick_devlog_handover", "version": "v2.2", "schema": SCHEMA,
+        info = {"brick": "brick_devlog_handover", "version": "v2.2.4", "schema": SCHEMA,
                 "commands": ["init", "append", "check", "query", "claim", "release", "capsule", "ack",
                              "workspace", "integrate", "policy", "dashboard", "hooks", "version"],
                 "exit_codes": {"0": "PASS/OK", "1": "FAIL/REFUSED/CONFLICT", "2": "NOT_INITIALIZED"},
@@ -2001,7 +2020,7 @@ def main():
                 "check_flags_extra": ["--brief", "--agents-snippet", "--rebuild-index",
                                       "--milestones", "--state-map", "--ready"]}
         print(json.dumps(info, ensure_ascii=False) if a.as_json else
-              "brick_devlog_handover v2.2 | init/append/check/query/claim/release/capsule/ack/workspace/integrate/policy/dashboard/hooks | "
+              "brick_devlog_handover v2.2.4 | init/append/check/query/claim/release/capsule/ack/workspace/integrate/policy/dashboard/hooks | "
               "exit 0=PASS 1=FAIL或CONFLICT 2=未建档")
         return EXIT_OK
     return EXIT_FAIL

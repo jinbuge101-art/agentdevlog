@@ -129,7 +129,9 @@ def collect(projects: list[dict]) -> list[dict]:
                 item["state"] = entries[-1]["state"] or "NONE"
             seqs = [e["seq"] for e in entries if e["seq"] is not None]
             # Drift indicates duplicate, missing, or out-of-order sequence numbers.
-            item["drift"] = any(b != a + 1 for a, b in zip(seqs, seqs[1:]))
+            # v2.2.4 P2: 历史脏大序号/hooks 混写时不做连续性判定（会误报）
+            real = [x for x in seqs if isinstance(x, int) and 0 < x < 10**9]
+            item["drift"] = bool(real) and any(b != a + 1 for a, b in zip(real, real[1:]))
             claims = _read_json(root / "DEVLOG.claims.json")
             claims = claims.get("claims", claims)
             if isinstance(claims, dict):
