@@ -7,6 +7,9 @@ a structured way to hand work over to the next agent.
 
 Local-first · Zero runtime dependencies · Python 3.8+ · Windows-friendly
 
+
+> 90-second demo: [docs/demo_90s.mp4](docs/demo_90s.mp4)
+
 ## 30-second quickstart
 
 Run these commands from your project directory in PowerShell or a terminal.
