@@ -24,8 +24,8 @@ def envelope(ok: bool, data=None, diagnostics=None, schema_version=1) -> dict:
 
 
 _VALUE_SECRET_RE = re.compile(
-    r"(?i)(password|passwd|token|secret|api[_-]?key|authorization|bearer|set-cookie)"
-    r"\s*[=:；;]\s*\S+"
+    r"(?i)(password|passwd|token|secret|api[_-]?key|authorization|bearer|set-cookie|pwd)"
+    r"(\s*[=:；;]\s*|\s+)\S+"  # v2.2.3 P1: 空格分隔 Bearer eyJ.. 也命中
 )
 
 
@@ -43,8 +43,12 @@ def _scrub(value):
         }
     if isinstance(value, (list, tuple)):
         return [_scrub(item) for item in value]
-    if isinstance(value, str) and _VALUE_SECRET_RE.search(value):
-        return _VALUE_SECRET_RE.sub(r"=***REDACTED***", value)
+    if isinstance(value, str):
+        if re.search(r"(?i)\w+://[^/\s:]+:[^@\s]+@", value):  # v2.2.3 P1: URL 内嵌凭据
+            value = re.sub(r"(?i)(\w+://[^/\s:]+:)[^@\s]+@", r"***REDACTED***@", value)
+        if _VALUE_SECRET_RE.search(value):
+            return _VALUE_SECRET_RE.sub(r"=***REDACTED***", value)
+        return value
     return value
 
 

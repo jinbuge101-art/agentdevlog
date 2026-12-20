@@ -42,6 +42,7 @@
 import argparse
 import json
 import os
+import time
 import re
 import subprocess
 import sys
@@ -61,7 +62,7 @@ STALE_DAYS = 7             # v1.7：最近条目超过 N 天 → STALE 停摆告
 DEFAULT_CLAIM_TTL = 120    # v1.7：占用有效期（分钟）
 SCHEMA = 1                 # v1.7：JSONL 索引的 schema 号
 LONG_NOTES_SPILL = 4000    # v1.12：notes 超此长度强制落 DEVLOG.notes/，条目只留指针（吸收 agent-work-mem ≤4KB）
-DEFAULT_REGISTRY = os.path.join(os.path.expanduser("~"), ".devlog", "agent_registry.json")
+DEFAULT_REGISTRY = "D:/2016AI/one-ai-brain/99-META/凭证台账/智能体目录登记表.json"
 TOOL_PATH = str(Path(__file__).resolve())   # v1.7：--agents-snippet 里写绝对路径，粘到 AGENTS.md 即可复制执行
 
 EXIT_OK, EXIT_FAIL, EXIT_NOT_INIT = 0, 1, 2
@@ -413,7 +414,7 @@ def devlog_append(project_dir, agent, action, files, notes="", next_="", state="
             return False, (f"REFUSED: --evidence «{ev_s[:40]}» 不像文件路径（含空格、无路径分隔符与扩展名）。"
                            "evidence 只放可复核的落盘产物路径；过程描述请挪 --notes")
     # v1.12：写入前密钥过滤（吸收 mem0）。日志会被所有接手 agent 读到，密钥写进来等于外泄
-    hits = _secret_scan(action, notes, next_, intent, hazard, evidence, diff, rationale)
+    hits = _secret_scan(action, notes, next_, intent, hazard, evidence, diff, rationale, decision, accept, contingency, files, session, instance)  # v2.2.3 P1: 全字段覆盖
     if hits:
         label = "、".join(hits)
         if not allow_secret:
@@ -509,15 +510,7 @@ def devlog_append(project_dir, agent, action, files, notes="", next_="", state="
             warns.append("WARN: --blocked-on 一般配 --state BLOCKED 用；当前 state 不是 BLOCKED，映射时仍以 blocked-on 为准")
         entry += f" | blocked-on:{bo}"
 
-    # 尾部无换行（手工编辑残留）时先补一行，避免与上一条黏行
-    try:
-        with open(p, "rb") as rf:
-            rf.seek(-1, 2)
-            if rf.read(1) != b"\n":
-                with open(p, "a", encoding="utf-8") as af:
-                    af.write("\n")
-    except OSError:
-        pass
+    # v2.2.3 P1 fix: 补换行已移入锁内（_ends_with_newline 分支），锁外裸写是并发撕裂窗口
     try:
         with _DevlogLock(project_dir) as lk:
             if not lk.locked:
@@ -581,6 +574,12 @@ def load_index(project_dir):
 
 
 def rebuild_index(project_dir):
+    # v2.2.3 P0: rebuild 是全量 RMW+replace，必须持锁
+    with _DevlogLock(project_dir):
+        return _rebuild_index_locked(project_dir)
+
+
+def _rebuild_index_locked(project_dir):
     """用 DEVLOG.md（唯一真相）重建索引，原子替换：坏的日志不允许被固化成索引。"""
     p = devlog_path(project_dir)
     if not p.exists():
@@ -639,7 +638,7 @@ def _load_claims(project_dir):
 def _save_claims(project_dir, data):
     """原子写（临时文件 + os.replace）：并发时不会读到半截 JSON。"""
     p = claims_path(project_dir)
-    tmp = p.with_suffix(".json.tmp")
+    tmp = p.with_suffix(f".json.tmp.{os.getpid()}.{time.time_ns()}")  # v2.2.3 P0: 唯一tmp防并发互装
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -731,6 +730,13 @@ def do_claim(project_dir, agent, files, purpose="", ttl_min=DEFAULT_CLAIM_TTL, f
     wants = [_norm_one(f) for f in files if _norm_one(f)]
     if not wants:
         return False, "REFUSED: --files 不能为空（占用必须有明确文件/目录，否则等于全局锁）"
+    _with_lock = _DevlogLock(project_dir)  # v2.2.3 P0: claim RMW 必须持锁
+    with _with_lock:
+        return _do_claim_locked(project_dir, agent, files, purpose, ttl_min, force)
+
+
+def _do_claim_locked(project_dir, agent, files, purpose="", ttl_min=DEFAULT_CLAIM_TTL, force=False):
+    wants = [_norm_one(f) for f in files if _norm_one(f)]
     data = _load_claims(project_dir)
     live, _ = _live_claims(data)
     conflicts = []
@@ -1653,7 +1659,12 @@ def load_acks(project_dir):
 
 
 def do_ack(project_dir, agent, seq):
-    """签收某条（吸收 OpenMOSS 游标推进 / LBT-AI lease：处理过必须留痕，"分发≠送达"）。"""
+    """签收某条。v2.2.3 P0: ack 是 RMW，必须持锁。"""
+    with _DevlogLock(project_dir):
+        return _do_ack_locked(project_dir, agent, seq)
+
+
+def _do_ack_locked(project_dir, agent, seq):
     p = devlog_path(project_dir)
     if not p.exists():
         return False, f"NOT_INITIALIZED: {p} 不存在，先跑 init"
@@ -1665,7 +1676,7 @@ def do_ack(project_dir, agent, seq):
         return False, f"REFUSED: #{n} 不存在（当前共 {len(entries)} 条，序号见 check --tail）"
     data = load_acks(project_dir)
     data["acked"][str(n)] = {"agent": clean(agent), "ts": datetime.now().strftime(TS_FMT)}
-    tmp = _acks_path(project_dir).with_suffix(".json.tmp")
+    tmp = _acks_path(project_dir).with_suffix(f".json.tmp.{os.getpid()}.{time.time_ns()}")  # v2.2.3 P0
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, _acks_path(project_dir))

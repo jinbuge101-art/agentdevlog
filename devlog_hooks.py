@@ -62,30 +62,58 @@ def _write(path, data):
 
 
 class _Lock:
-    """Serialize cooperating hooks; recover abandoned short-lived locks."""
+    """v2.2.3 P0 fix: 与主 CLI _DevlogLock 同一把 DEVLOG.lock 字节锁（offset 0）。
+    旧 mkdir 锁与主 CLI 字节锁互不互斥，append 与 capture 并发会撕裂。"""
+    PATIENCE_S = 20.0
 
     def __init__(self, root):
-        self.path = root / ".devlog-hooks.lock"
+        self.path = root / "DEVLOG.lock"
+        self.fh = None
 
     def __enter__(self):
-        deadline = time.monotonic() + 10
+        try:
+            import msvcrt
+            self._msvcrt = msvcrt
+        except ImportError:
+            import fcntl
+            self._msvcrt = None
+            self._fcntl = fcntl
+        deadline = time.monotonic() + self.PATIENCE_S
         while True:
             try:
-                self.path.mkdir()
+                self.fh = open(self.path, "a+b")
+                if self._msvcrt:
+                    self.fh.seek(0)
+                    self._msvcrt.locking(self.fh.fileno(), self._msvcrt.LK_NBLCK, 1)
+                else:
+                    self._fcntl.flock(self.fh.fileno(), self._fcntl.LOCK_EX | self._fcntl.LOCK_NB)
                 return self
-            except FileExistsError:
-                try:
-                    if time.time() - self.path.stat().st_mtime > 120:
-                        self.path.rmdir()
-                        continue
-                except OSError:
-                    pass
+            except (OSError, PermissionError):
+                if self.fh:
+                    try:
+                        self.fh.close()
+                    except OSError:
+                        pass
+                    self.fh = None
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Devlog hooks lock is busy")
+                    raise TimeoutError("DEVLOG.lock busy (hooks)")
                 time.sleep(0.05)
 
     def __exit__(self, *exc):
-        self.path.rmdir()
+        if self.fh:
+            try:
+                self.fh.seek(0)
+                if self._msvcrt:
+                    self._msvcrt.locking(self.fh.fileno(), self._msvcrt.LK_UNLCK, 1)
+                else:
+                    self._fcntl.flock(self.fh.fileno(), self._fcntl.LOCK_UN)
+            except (OSError, ValueError):
+                pass
+            try:
+                self.fh.close()
+            except OSError:
+                pass
+            self.fh = None
 
 
 def _agent(value):
@@ -155,11 +183,29 @@ def session_start(project_dir, agent, task=""):
         return data
 
 
+def _next_seq(root):
+    """v2.2.3 P0 fix: hooks 与主 CLI 共用序号空间（max+1），忽略历史脏大序号。"""
+    mx = 0
+    md = root / "DEVLOG.md"
+    if md.exists():
+        for line in md.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.search(r"#(\d+)\s*\|", line)
+            if m:
+                try:
+                    v = int(m.group(1))
+                    if 0 < v < 10**9:
+                        mx = max(mx, v)
+                except ValueError:
+                    pass
+    return mx + 1
+
+
 def _append(root, agent, action, files="", notes="", state="WIP",
             next_="", evidence=""):
     # Time-based auto IDs require neither scanning nor rewriting the log.
     entry = {"ts": _stamp(), "agent": _agent(agent), "action": _clean(action),
-             "files": _clean(files), "notes": _clean(notes), "seq": time.time_ns(),
+             "files": _clean(files), "notes": _clean(notes),
+             "seq": _next_seq(root),  # v2.2.3 P0 fix: 与主 CLI 同序号空间
              "state": state, "next": _clean(next_), "evidence": _clean(evidence),
              "h": "auto"}
     line = ("- [{ts}] [{agent}] {action} | {files} | {notes} | #{seq} | "
@@ -177,17 +223,17 @@ def capture_progress(project_dir, agent, note, files_changed=""):
     root = Path(project_dir)
     root.mkdir(parents=True, exist_ok=True)
     with _Lock(root):
-        # P2 fix #7: refresh last_active_ts so sweep won't kill a busy 4h+ session
+        # v2.2.3 P1 fix: 用 _slot() 真实路径刷新 last_active_ts（旧实现找错文件名永不生效）
         try:
-            for cand in (root / SESSION, root / ("session-" + _agent(agent) + ".json")):
-                if cand.exists():
-                    data = json.loads(cand.read_text(encoding="utf-8"))
-                    if data.get("agent") == agent and not data.get("ended_ts"):
-                        data["last_active_ts"] = _stamp_iso()
-                        cand.write_text(json.dumps(data, ensure_ascii=False),
-                                        encoding="utf-8")
+            _, sess = _slot(root, agent)
+            if sess.get("agent") == agent and not sess.get("ended_ts"):
+                sess["last_active_ts"] = _stamp_iso()
+                for cand in root.glob("DEVLOG.session.*.json"):
+                    d = _read(cand)
+                    if d.get("agent") == agent and not d.get("ended_ts"):
+                        _write(cand, sess)
                         break
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             pass
         return _append(root, agent, "[auto] " + _clean(note), files_changed)
 
@@ -235,12 +281,14 @@ def sweep(project_dir):
         paths = [root / SESSION] + sorted(root.glob("DEVLOG.session.*.json"))
         for path in paths:
             s = _read(path)
-            if s and not s.get("ended_ts") and now - _epoch(s["started_ts"]) > TTL:
+            ref = s.get("last_active_ts") or s["started_ts"]  # v2.2.3: 与 _alive 同口径
+            if s and not s.get("ended_ts") and now - _epoch(ref) > TTL:
                 found.append({"type": "stale_session", "agent": s.get("agent"),
                               "started_ts": s["started_ts"], "file": path.name})
                 stale.append((path, s))
         for name, c in _claims(root).items():
-            if _epoch(c["expires_ts"]) < now:
+            exp = c.get("expires_at") or c.get("expires_ts")  # v2.2.3: 主CLI写 expires_at
+            if exp and _epoch(exp) < now:
                 found.append({"type": "expired_claim", "agent": c.get("agent"),
                               "file": name, "expires_ts": c["expires_ts"]})
         if found:
