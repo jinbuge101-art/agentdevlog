@@ -17,6 +17,12 @@ SESSION = "DEVLOG.session.json"
 
 
 def _stamp():
+    # v2.2.2: 与主 CLI TS_FMT("%Y-%m-%d %H:%M") 对齐，否则 DEVLOG parser 判坏条目
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _stamp_iso():
+    # 会话文件内部用（parser 不读会话文件），保留 ISO 精度
     return datetime.datetime.now(UTC).isoformat(timespec="seconds")
 
 
@@ -143,7 +149,7 @@ def session_start(project_dir, agent, task=""):
             if old.get("agent") == agent:
                 return old  # CLI invocations may have different process IDs.
             raise RuntimeError("Session slot occupied by another agent")
-        data = {"agent": agent, "task": str(task), "started_ts": _stamp(),
+        data = {"agent": agent, "task": str(task), "started_ts": _stamp_iso(),
                 "pid": os.getpid(), "host": _host()}
         _write(path, data)
         return data
@@ -177,7 +183,7 @@ def capture_progress(project_dir, agent, note, files_changed=""):
                 if cand.exists():
                     data = json.loads(cand.read_text(encoding="utf-8"))
                     if data.get("agent") == agent and not data.get("ended_ts"):
-                        data["last_active_ts"] = _stamp()
+                        data["last_active_ts"] = _stamp_iso()
                         cand.write_text(json.dumps(data, ensure_ascii=False),
                                         encoding="utf-8")
                         break
@@ -195,11 +201,11 @@ def session_end(project_dir, agent, summary="", state="GO", next_="", evidence="
     with _Lock(root):
         path, session = _slot(root, agent)
         if session.get("agent") != agent or session.get("ended_ts"):
-            session = {"agent": agent, "task": "", "started_ts": _stamp(),
+            session = {"agent": agent, "task": "", "started_ts": _stamp_iso(),
                        "pid": os.getpid(), "host": _host()}
         entry = _append(root, agent, "[auto] end " + _clean(summary),
                         state=state, next_=next_, evidence=evidence)
-        session.update(ended_ts=entry["ts"], state=state)
+        session.update(ended_ts=_stamp_iso(), state=state)
         _write(path, session)
         return entry
 
