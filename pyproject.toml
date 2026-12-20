@@ -1,0 +1,95 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentdevlog"
+version = "2.2.0"
+description = "Multi-agent coordination & handover log for AI coding agents"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "Apache-2.0"
+authors = [
+    { name = "devlog contributors" },
+]
+dependencies = []
+
+keywords = [
+    "ai",
+    "agents",
+    "multi-agent",
+    "coding-agents",
+    "coordination",
+    "handover",
+    "devlog",
+    "developer-tools",
+    "cli",
+    "automation",
+]
+
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Natural Language :: Chinese (Simplified)",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+    "Topic :: Software Development :: Version Control",
+    "Topic :: Utilities",
+]
+
+[project.scripts]
+agentdevlog = "brick_devlog_handover:main"
+
+[tool.setuptools]
+include-package-data = false
+
+# Console entry point retains the legacy import name via the shim.
+# All seven sidecars must ship with the distribution.
+# Standalone .py files require explicit py-modules declarations:
+# packages.find alone does not discover individual Python files.
+py-modules = [
+    "brick_devlog_handover",
+    "devlog_workspace",
+    "devlog_integrate",
+    "devlog_policy",
+    "devlog_dashboard",
+    "devlog_json",
+    "devlog_capsule_ai",
+    "devlog_hooks",
+]
+
+# Include package-form sidecars and their subpackages when present.
+# Keep discovery explicit to avoid shipping tests or build directories.
+[tool.setuptools.packages.find]
+where = ["."]
+include = [
+    "brick_devlog_handover",
+    "brick_devlog_handover.*",
+    "devlog_workspace",
+    "devlog_workspace.*",
+    "devlog_integrate",
+    "devlog_integrate.*",
+    "devlog_policy",
+    "devlog_policy.*",
+    "devlog_dashboard",
+    "devlog_dashboard.*",
+    "devlog_json",
+    "devlog_json.*",
+    "devlog_capsule_ai",
+    "devlog_capsule_ai.*",
+    "devlog_hooks",
+    "devlog_hooks.*",
+]
+namespaces = false
