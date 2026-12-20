@@ -14,12 +14,13 @@ Local-first · Zero runtime dependencies · Python 3.8+ · Windows-friendly
 
 Run these commands from your project directory in PowerShell or a terminal.
 
-**Option A — Install with pip**
+**Install from source (PyPI release planned)**
 
-**Option B — Download the single-file zipapp**
-
-Download `agentdevlog.pyz` from the project releases. No pip installation
-required. Use `python -X utf8 agentdevlog.pyz` instead of `agentdevlog` below.
+```bash
+git clone https://github.com/jinbuge101-art/agentdevlog.git
+cd agentdevlog
+pip install .          # or run without installing: python brick_devlog_handover.py --help
+```
 
 **Initialize and connect your agents**
 
@@ -45,11 +46,15 @@ and outstanding tasks across sessions and agent changes.
 
 ## Pricing
 
+Everything in this repository today is the free Community edition,
+including the basic collision radar (`hooks radar`), lifecycle hooks,
+and the dashboard. Pro below is a roadmap, not a purchasable tier yet.
+
 | Plan | Price | Includes |
 |---|---|---|
 | Community | Free | Apache-2.0 core, local coordination and handover |
-| Pro | $9/mo | Advanced conflict radar, fleet analytics, automation |
-| Founding Pro | ¥199 lifetime | Lifetime Pro access for the first 100 customers |
+| Pro | $9/mo (planned) | Roadmap: advanced conflict radar, fleet analytics, automation — not yet available, no payment channel open |
+| Founding Pro | ¥199 lifetime (planned) | Roadmap: lifetime Pro for the first 100 customers once Pro ships |
 
 ## FAQ
 
@@ -78,8 +83,8 @@ The Community edition is open source under Apache-2.0.
 
 在项目目录打开 PowerShell，执行：
 
-也可下载单文件 `agentdevlog.pyz`，无需 pip 安装。
-将上面的命令中的 `agentdevlog` 替换为 `python -X utf8 agentdevlog.pyz` 即可。
+目前从源码安装（PyPI 发布规划中）：克隆本仓后 `pip install .`，
+或免安装直接运行 `python brick_devlog_handover.py --help`。
 
 ### 核心功能
 
@@ -92,11 +97,13 @@ The Community edition is open source under Apache-2.0.
 
 ### 价格
 
+本仓当前全部为免费社区版，含基础冲突雷达（`hooks radar`）、生命周期钩子与看板。以下 Pro 为路线图，尚不可购买。
+
 | 版本 | 价格 | 内容 |
 |---|---|---|
 | Community 社区版 | 免费 | Apache-2.0 开源核心、本地协作与交接 |
-| Pro 专业版 | $9/月 | 高级冲突雷达、集群分析、自动化 |
-| Founding Pro 创始版 | ¥199 终身 | 前 100 名用户享终身 Pro 权益 |
+| Pro 专业版 | $9/月（规划中） | 路线图：高级冲突雷达、集群分析、自动化——尚未上线，未开通付费 |
+| Founding Pro 创始版 | ¥199 终身（规划中） | 路线图：Pro 上线后前 100 名用户享终身权益 |
 
 ### 常见问题
 
@@ -108,7 +115,7 @@ The Community edition is open source under Apache-2.0.
 ### 中文 · 快速开始
 
 ```bash
-pip install agentdevlog        # 或下载单文件 agentdevlog.pyz
+git clone https://github.com/jinbuge101-art/agentdevlog.git && cd agentdevlog && pip install .
 agentdevlog init --dir ./my-project
 agentdevlog integrate --dir ./my-project --target claude
 agentdevlog dashboard ./my-project
