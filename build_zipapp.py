@@ -17,6 +17,7 @@ MODULES = (
     "devlog_json.py",
     "devlog_capsule_ai.py",
     "devlog_hooks.py",
+    "devlog_pro.py",
 )
 
 ENTRY_POINT = """\

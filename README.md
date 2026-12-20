@@ -46,20 +46,26 @@ and outstanding tasks across sessions and agent changes.
 
 ## Pricing
 
-Everything in this repository today is the free Community edition,
-including the basic collision radar (`hooks radar`), lifecycle hooks,
-and the dashboard. Pro below is a roadmap, not a purchasable tier yet.
+The Community edition (basic `hooks radar`, lifecycle hooks, dashboard) is free.
+The Pro layer is now **implemented and shipped** in this repository
+(`agentdevlog pro …`, offline signed license); the payment channel is not open
+yet — ask the maintainer for an evaluation license.
 
 | Plan | Price | Includes |
 |---|---|---|
 | Community | Free | Apache-2.0 core, local coordination and handover |
-| Pro | $9/mo (planned) | Roadmap: advanced conflict radar, fleet analytics, automation — not yet available, no payment channel open |
-| Founding Pro | ¥199 lifetime (planned) | Roadmap: lifetime Pro for the first 100 customers once Pro ships |
+| Pro | $9/mo (available, payment channel pending) | `pro radar-scan` claim×git×overlap matrix, `pro analytics` fleet report, `pro watch` automation — offline RSA-signed license |
+| Founding Pro | ¥199 lifetime (available, payment channel pending) | Lifetime Pro for the first 100 customers |
 
 ## FAQ
 
 **Is my code uploaded?**
 No. AgentDevLog operates locally and does not upload your code.
+
+**How does the Pro license work?**
+Offline RSA-FDH signed key (`ADL2.…`), verified locally with an embedded public key;
+the signing key never ships, so keys cannot be self-issued. Set `DEVLOG_LICENSE`
+or write the key to `~/.devlog/license.txt`. Free commands never require it.
 
 **Which agents are supported?**
 Any CLI-based coding agent that can run commands or use hooks.
@@ -97,17 +103,18 @@ The Community edition is open source under Apache-2.0.
 
 ### 价格
 
-本仓当前全部为免费社区版，含基础冲突雷达（`hooks radar`）、生命周期钩子与看板。以下 Pro 为路线图，尚不可购买。
+社区版（基础 `hooks radar`、生命周期钩子、看板）免费。Pro 层已在**本仓库实现并发布**（`agentdevlog pro …`，离线签名 license 激活）；付费通道尚未开通——如需试用 license 请联系作者。
 
 | 版本 | 价格 | 内容 |
 |---|---|---|
 | Community 社区版 | 免费 | Apache-2.0 开源核心、本地协作与交接 |
-| Pro 专业版 | $9/月（规划中） | 路线图：高级冲突雷达、集群分析、自动化——尚未上线，未开通付费 |
-| Founding Pro 创始版 | ¥199 终身（规划中） | 路线图：Pro 上线后前 100 名用户享终身权益 |
+| Pro 专业版 | $9/月（已实现，付费通道待开通） | `pro radar-scan` 三维冲突矩阵、`pro analytics` 舰队报表、`pro watch` 自动化工作流——离线 RSA 签名 license |
+| Founding Pro 创始版 | ¥199 终身（已实现，付费通道待开通） | 前 100 名用户享终身 Pro 权益 |
 
 ### 常见问题
 
 - **会上传我的代码吗？** 不会。AgentDevLog 仅在本地运行，不上传代码。
+- **Pro license 怎么用？** 离线 RSA-FDH 签名 key（`ADL2.…`），本机用内置公钥校验，签发私钥不随产品分发（无法自签）。设置 `DEVLOG_LICENSE` 或写入 `~/.devlog/license.txt`；免费命令永不要求 license。
 - **支持哪些智能体？** 任何能执行命令或使用钩子的 CLI 编程智能体。
 - **采用什么许可证？** 社区版采用 Apache-2.0 开源许可证。
 

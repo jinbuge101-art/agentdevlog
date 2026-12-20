@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentdevlog"
-version = "2.2.0"
+version = "2.3.0"
 description = "Multi-agent coordination & handover log for AI coding agents"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -68,6 +68,7 @@ py-modules = [
     "devlog_json",
     "devlog_capsule_ai",
     "devlog_hooks",
+    "devlog_pro",
 ]
 
 # Include package-form sidecars and their subpackages when present.

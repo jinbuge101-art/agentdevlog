@@ -1813,6 +1813,9 @@ def main():
     ph.add_argument("--evidence", default="")
     ph.add_argument("--target", default="generic")
 
+    ppro = sub.add_parser("pro", help="Pro 功能（radar-scan/analytics/watch/license，需 license；v2.3.0）")
+    ppro.add_argument("rest", nargs=argparse.REMAINDER, help="转发给 devlog_pro: radar-scan|analytics|watch|license ...")
+
     p5 = sub.add_parser("version")
     p5.add_argument("--json", action="store_true", dest="as_json")
 
@@ -1856,7 +1859,7 @@ def main():
             _rec = {"brick_id": "brick_devlog_handover", "timestamp": time.time(),
                     "datetime": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "caller": os.environ.get("TELEAGENT_AGENT", os.environ.get("USERNAME", "unknown")),
-                    "event": a.cmd, "version": "v2.2.4", "cwd": _safe_usage(os.getcwd()),
+                    "event": a.cmd, "version": "v2.3.0", "cwd": _safe_usage(os.getcwd()),
                     "target": _safe_usage(getattr(a, "dir", "")), "agent": _safe_usage(getattr(a, "agent", ""))}
             with open(_ul, "a", encoding="utf-8") as _f:
                 _f.write(json.dumps(_rec, ensure_ascii=False) + "\n")
@@ -2010,17 +2013,25 @@ def main():
             print(json.dumps(r, ensure_ascii=False))
             return EXIT_OK if r.get("status") == "CLEAR" else EXIT_FAIL
 
+    if a.cmd == "pro":
+        try:
+            import devlog_pro as PRO
+        except ImportError:
+            print("FAIL: devlog_pro.py 不在本目录（sidecar 模块缺失）")
+            return EXIT_FAIL
+        return PRO.main(a.rest)
+
     if a.cmd == "version":
-        info = {"brick": "brick_devlog_handover", "version": "v2.2.4", "schema": SCHEMA,
+        info = {"brick": "brick_devlog_handover", "version": "v2.3.0", "schema": SCHEMA,
                 "commands": ["init", "append", "check", "query", "claim", "release", "capsule", "ack",
-                             "workspace", "integrate", "policy", "dashboard", "hooks", "version"],
+                             "workspace", "integrate", "policy", "dashboard", "hooks", "pro", "version"],
                 "exit_codes": {"0": "PASS/OK", "1": "FAIL/REFUSED/CONFLICT", "2": "NOT_INITIALIZED"},
                 "artifacts": ["DEVLOG.md", "DEVLOG.jsonl", "DEVLOG.claims.json", "DEVLOG.lock",
                               "DEVLOG.notes/", "DEVLOG.acks.json"],
                 "check_flags_extra": ["--brief", "--agents-snippet", "--rebuild-index",
                                       "--milestones", "--state-map", "--ready"]}
         print(json.dumps(info, ensure_ascii=False) if a.as_json else
-              "brick_devlog_handover v2.2.4 | init/append/check/query/claim/release/capsule/ack/workspace/integrate/policy/dashboard/hooks | "
+              "brick_devlog_handover v2.3.0 | init/append/check/query/claim/release/capsule/ack/workspace/integrate/policy/dashboard/hooks/pro | "
               "exit 0=PASS 1=FAIL或CONFLICT 2=未建档")
         return EXIT_OK
     return EXIT_FAIL
